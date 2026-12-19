@@ -29,7 +29,7 @@ class POApprovalController extends GetxController {
   Timer? _searchDebounce;
   List<Voucher> vouchers = [];
   static const int connectionTimeoutSeconds = 60;
-  static final String _backendUrl = Config_new.tallyApiUrl;
+  String get _backendUrl => Config_new.tallyApiUrl;
   final now = DateTime.now();
 
   @override

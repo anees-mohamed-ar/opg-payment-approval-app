@@ -8,10 +8,10 @@ import '../../../core/models/login_model/user_model.dart';
 class ApiService {
   /// Legacy endpoint — fetches all users from the server.
   /// Used by LoginBloc to perform client-side credential validation.
-  static const String endpointUrl = "${Config.baseUrl}/user";
+  static String get endpointUrl => "${Config.baseUrl}/user";
 
   /// New server-side login endpoint.
-  static const String loginUrl = "${Config.baseUrl}/api/login";
+  static String get loginUrl => "${Config.baseUrl}/api/login";
 
   /// Fetch all users from the server (client-side auth approach).
   Future<List<User>> fetchUsers() async {

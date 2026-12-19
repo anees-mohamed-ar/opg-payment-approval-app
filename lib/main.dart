@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/config/config_new.dart';
 import 'core/theme/app_typography.dart';
 import 'features/auth/Login_UI/login_view.dart';
 import 'features/auth/apiService/api_service.dart';
@@ -12,6 +13,7 @@ import 'routes/app_routes.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Config_new.loadSavedBaseUrl();
 
   final prefs = await SharedPreferences.getInstance();
   final userId = prefs.getString('userId');
