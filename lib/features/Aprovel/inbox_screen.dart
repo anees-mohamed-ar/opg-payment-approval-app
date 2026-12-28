@@ -11,6 +11,7 @@ import '../../core/theme/app_typography.dart';
 import '../../routes/app_routes.dart';
 import '../Report/po_details_report_provider.dart';
 import '../home/logic/home_controller.dart';
+import '../shell/main_shell.dart';
 import 'po_approval_screen.dart';
 import 'providers.dart';
 
@@ -249,6 +250,34 @@ class _InboxScreenState extends State<InboxScreen> {
               ],
             );
           }),
+          const SizedBox(width: 6),
+          SizedBox(
+            height: 38,
+            width: 38,
+            child: Material(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () =>
+                    context.findAncestorStateOfType<MainShellState>()?.logout(),
+                child: Tooltip(
+                  message: 'Logout',
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.grey.shade200),
+                    ),
+                    child: const Icon(
+                      Icons.logout_rounded,
+                      size: 18,
+                      color: Colors.redAccent,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -597,28 +626,32 @@ class _PendingList extends StatelessWidget {
           children: [
             Text(
               isApprove
-                  ? 'Approve all selected vouchers?'
-                  : 'Reject all selected vouchers?',
+                  ? 'Approve all selected vouchers? You can add a common note below (optional).'
+                  : 'Reject all selected vouchers? You can add a common note below (optional).',
               style: GoogleFonts.publicSans(fontSize: 14),
             ),
-            if (!isApprove) ...[
-              const SizedBox(height: 14),
-              TextField(
-                controller: remarksCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: 'Rejection Reason (optional)',
-                  hintText: 'Enter reason...',
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10)),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide:
-                        const BorderSide(color: Colors.red, width: 1.5),
+            const SizedBox(height: 14),
+            TextField(
+              controller: remarksCtrl,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: isApprove
+                    ? 'Common Note (optional)'
+                    : 'Common Rejection Reason (optional)',
+                hintText: 'Applied to all selected; leave blank for default',
+                helperText: 'Leave empty to send the default status.',
+                helperMaxLines: 2,
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10)),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(
+                    color: isApprove ? const Color(0xFF059669) : Colors.red,
+                    width: 1.5,
                   ),
                 ),
               ),
-            ],
+            ),
           ],
         ),
         actions: [
@@ -662,12 +695,13 @@ class _PendingList extends StatelessWidget {
         ),
       );
 
+      final commonNote = remarksCtrl.text.trim();
       int successCount = 0;
       for (final v in selectedVouchers) {
         final result = await controller.approveVoucherWithResult(
           v,
           isApprove,
-          remarks: isApprove ? null : remarksCtrl.text,
+          remarks: commonNote.isEmpty ? null : commonNote,
         );
         if (result.status == ApprovalStatus.approved ||
             result.status == ApprovalStatus.pushedToTally ||

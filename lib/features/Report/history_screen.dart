@@ -8,6 +8,7 @@ import '../../core/utils/date_utils.dart';
 import '../../core/utils/payment_aprovel_status.dart';
 import '../../core/theme/app_typography.dart';
 import '../Report/po_details_report_provider.dart';
+import '../shell/main_shell.dart';
 import '../../routes/app_routes.dart';
 
 /// Exported alias used by MainShell
@@ -233,6 +234,34 @@ class _HistoryScreenState extends State<HistoryScreen>
               ),
             );
           }),
+          const SizedBox(width: 6),
+          SizedBox(
+            height: 38,
+            width: 38,
+            child: Material(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () =>
+                    context.findAncestorStateOfType<MainShellState>()?.logout(),
+                child: Tooltip(
+                  message: 'Logout',
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.grey.shade200),
+                    ),
+                    child: const Icon(
+                      Icons.logout_rounded,
+                      size: 18,
+                      color: Colors.redAccent,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );

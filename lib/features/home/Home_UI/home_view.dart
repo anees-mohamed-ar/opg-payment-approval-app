@@ -761,74 +761,123 @@ class _GreetingDynamicIslandState extends State<_GreetingDynamicIsland>
 
         return Center(
           child: RepaintBoundary(
-            child: GestureDetector(
-              onTap: _toggle,
-              child: AnimatedBuilder(
-                animation: _anim,
-                builder: (context, _) {
-                  final t = _anim.value;
-                  final width = lerpDouble(compactWidth, expandedWidth, t)!;
-                  final height = lerpDouble(compactHeight, expandedHeight, t)!;
-                  final radius = lerpDouble(28.0, 26.0, t)!;
-                  final compactOpacity = (1.0 - t * 2.6).clamp(0.0, 1.0);
-                  final expandedOpacity = ((t - 0.30) / 0.70).clamp(0.0, 1.0);
-                  final expandedScale = lerpDouble(0.94, 1.0, expandedOpacity)!;
+            child: AnimatedBuilder(
+              animation: _anim,
+              builder: (context, _) {
+                final t = _anim.value;
+                final width = lerpDouble(compactWidth, expandedWidth, t)!;
+                final height = lerpDouble(compactHeight, expandedHeight, t)!;
+                final radius = lerpDouble(28.0, 26.0, t)!;
+                final compactOpacity = (1.0 - t * 2.6).clamp(0.0, 1.0);
+                final expandedOpacity = ((t - 0.30) / 0.70).clamp(0.0, 1.0);
+                final expandedScale = lerpDouble(0.94, 1.0, expandedOpacity)!;
+                final logoutPillSize = lerpDouble(compactHeight, 0.0, t)!;
+                final logoutGap = lerpDouble(10.0, 0.0, t)!;
 
-                  return Container(
-                    width: width,
-                    height: height,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0F172A),
-                      borderRadius: BorderRadius.circular(radius),
-                      border: Border.all(
-                        color: const Color(0xFFAC945C).withValues(alpha: 0.35),
-                        width: 1,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.18),
-                          blurRadius: lerpDouble(12, 24, t)!,
-                          offset: Offset(0, lerpDouble(4, 10, t)!),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(radius),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          if (compactOpacity > 0)
-                            Opacity(
-                              opacity: compactOpacity,
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 12),
-                                child: _buildCompact(),
-                              ),
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    GestureDetector(
+                      onTap: _toggle,
+                      child: Container(
+                        width: width,
+                        height: height,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(radius),
+                          border: Border.all(
+                            color: const Color(0xFFAC945C)
+                                .withValues(alpha: 0.35),
+                            width: 1,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.18),
+                              blurRadius: lerpDouble(12, 24, t)!,
+                              offset: Offset(0, lerpDouble(4, 10, t)!),
                             ),
-                          if (expandedOpacity > 0)
-                            Opacity(
-                              opacity: expandedOpacity,
-                              child: Transform.scale(
-                                scale: expandedScale,
-                                child: OverflowBox(
-                                  maxWidth: expandedWidth,
-                                  minWidth: expandedWidth,
-                                  maxHeight: expandedHeight,
-                                  minHeight: expandedHeight,
+                          ],
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(radius),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              if (compactOpacity > 0)
+                                Opacity(
+                                  opacity: compactOpacity,
                                   child: Padding(
-                                    padding: const EdgeInsets.all(16),
-                                    child: _buildExpanded(todayStr),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12),
+                                    child: _buildCompact(),
                                   ),
+                                ),
+                              if (expandedOpacity > 0)
+                                Opacity(
+                                  opacity: expandedOpacity,
+                                  child: Transform.scale(
+                                    scale: expandedScale,
+                                    child: OverflowBox(
+                                      maxWidth: expandedWidth,
+                                      minWidth: expandedWidth,
+                                      maxHeight: expandedHeight,
+                                      minHeight: expandedHeight,
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(16),
+                                        child: _buildExpanded(todayStr),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (logoutPillSize > 1) ...[
+                      SizedBox(width: logoutGap),
+                      Opacity(
+                        opacity: compactOpacity,
+                        child: GestureDetector(
+                          onTap: widget.onLogout,
+                          child: Tooltip(
+                            message: 'Logout',
+                            child: Container(
+                              width: logoutPillSize,
+                              height: compactHeight,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: const Color(0xFFAC945C)
+                                      .withValues(alpha: 0.35),
+                                  width: 1,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color:
+                                        Colors.black.withValues(alpha: 0.18),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.logout_rounded,
+                                  color: Colors.redAccent,
+                                  size: 19,
                                 ),
                               ),
                             ),
-                        ],
+                          ),
+                        ),
                       ),
-                    ),
-                  );
-                },
-              ),
+                    ],
+                  ],
+                );
+              },
             ),
           ),
         );

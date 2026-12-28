@@ -68,31 +68,36 @@ class POApprovalScreen extends StatelessWidget {
           children: [
             Text(
               isApprove
-                  ? 'Are you sure you want to approve the selected vouchers?'
-                  : 'Are you sure you want to reject the selected vouchers?',
+                  ? 'Are you sure you want to approve the selected vouchers? You can add a common note below (optional).'
+                  : 'Are you sure you want to reject the selected vouchers? You can add a common note below (optional).',
               style: GoogleFonts.publicSans(
                 fontSize: 14,
                 height: 1.5,
               ),
             ),
-            if (!isApprove) ...[
-              const SizedBox(height: 16),
-              TextField(
-                controller: remarksController,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: 'Rejection Reason / Remarks',
-                  hintText: 'Enter reason for rejection...',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: Colors.red, width: 1.5),
+            const SizedBox(height: 16),
+            TextField(
+              controller: remarksController,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: isApprove
+                    ? 'Common Note (optional)'
+                    : 'Common Rejection Reason (optional)',
+                hintText: 'Applied to all selected; leave blank for default',
+                helperText: 'Leave empty to send the default status.',
+                helperMaxLines: 2,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(
+                    color: isApprove ? Colors.green : Colors.red,
+                    width: 1.5,
                   ),
                 ),
               ),
-            ],
+            ),
           ],
         ),
         actions: [
@@ -166,7 +171,7 @@ class POApprovalScreen extends StatelessWidget {
         return;
       }
 
-      final remarks = remarksController.text;
+      final remarks = remarksController.text.trim();
 
       // Show a progress dialog while processing
       showDialog(
@@ -189,7 +194,7 @@ class POApprovalScreen extends StatelessWidget {
           final result = await controller.approveVoucherWithResult(
             voucher,
             isApprove,
-            remarks: isApprove ? null : remarks,
+            remarks: remarks.isEmpty ? null : remarks,
           );
           results.add(result);
         } catch (e) {

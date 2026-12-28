@@ -407,12 +407,16 @@ class POApprovalController extends GetxController {
       final formattedDate =
           '${now.day}/${now.month}/${now.year} at ${now.hour % 12 == 0 ? 12 : now.hour % 12}:${now.minute.toString().padLeft(2, '0')} ${now.hour < 12 ? 'AM' : 'PM'}';
 
-      final reasonText = (remarks != null && remarks.trim().isNotEmpty) ? ' (Reason: ${remarks.trim()})' : '';
+      final trimmedRemarks = remarks?.trim() ?? '';
+      final approveNoteText =
+          trimmedRemarks.isNotEmpty ? ' (Note: $trimmedRemarks)' : '';
+      final rejectReasonText =
+          trimmedRemarks.isNotEmpty ? ' (Reason: $trimmedRemarks)' : '';
       final Map<String, dynamic> requestBody = {
         'voucherId': voucher.voucherId,
         levelKey: isApproved
-            ? 'approved by ${getRoleTitle(userRole.value)} on $formattedDate'
-            : 'rejected by ${getRoleTitle(userRole.value)} on $formattedDate$reasonText',
+            ? 'approved by ${getRoleTitle(userRole.value)} on $formattedDate$approveNoteText'
+            : 'rejected by ${getRoleTitle(userRole.value)} on $formattedDate$rejectReasonText',
       };
 
       // If final approval, set sent_to_tally = 1 & skip remaining
@@ -621,7 +625,11 @@ class POApprovalController extends GetxController {
       final now = DateTime.now();
       final formattedDate =
           '${now.day}/${now.month}/${now.year} at ${now.hour % 12 == 0 ? 12 : now.hour % 12}:${now.minute.toString().padLeft(2, '0')} ${now.hour < 12 ? 'AM' : 'PM'}';
-      final reasonText = (remarks != null && remarks.trim().isNotEmpty) ? ' (Reason: ${remarks.trim()})' : '';
+      final trimmedRemarks = remarks?.trim() ?? '';
+      final approveNoteText =
+          trimmedRemarks.isNotEmpty ? ' (Note: $trimmedRemarks)' : '';
+      final rejectReasonText =
+          trimmedRemarks.isNotEmpty ? ' (Reason: $trimmedRemarks)' : '';
 
       final approvalStatus = PaymentApprovalStatus();
       final isFinalApprover = approvalStatus.isCurrentUserFinalApprover(
@@ -659,8 +667,8 @@ class POApprovalController extends GetxController {
       final Map<String, dynamic> requestBody = {
         'voucherId': voucher.voucherId,
         levelKey: isApproved
-            ? 'approved by ${getRoleTitle(userRole.value)} on $formattedDate'
-            : 'rejected by ${getRoleTitle(userRole.value)} on $formattedDate$reasonText',
+            ? 'approved by ${getRoleTitle(userRole.value)} on $formattedDate$approveNoteText'
+            : 'rejected by ${getRoleTitle(userRole.value)} on $formattedDate$rejectReasonText',
       };
 
       // If final approval was pushed to Tally, set sent_to_tally = 1 & skip remaining in same/subsequent request
