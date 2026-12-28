@@ -1,7 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Config_new {
-  static const String defaultBaseUrl = "http://10.1.1.36:8080";
+  static const String defaultBaseUrl = "http://192.168.1.164:8080";
   static const String _prefKey = 'backend_base_url';
 
   static String _baseUrl = defaultBaseUrl;

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:shimmer/shimmer.dart';
 
 import '../../core/models/payment_model/Voucher.dart';
+import '../../core/utils/app_toast.dart';
 import '../../core/utils/date_utils.dart';
 import '../../core/theme/app_typography.dart';
 import '../../routes/app_routes.dart';
@@ -28,16 +29,14 @@ class InboxScreen extends StatefulWidget {
   State<InboxScreen> createState() => _InboxScreenState();
 }
 
-class _InboxScreenState extends State<InboxScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+class _InboxScreenState extends State<InboxScreen> {
   late final POApprovalController controller;
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
     controller = Get.isRegistered<POApprovalController>()
         ? Get.find<POApprovalController>()
         : Get.put(POApprovalController());
@@ -48,26 +47,25 @@ class _InboxScreenState extends State<InboxScreen>
 
   @override
   void dispose() {
-    _tabController.dispose();
+    _searchFocusNode.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        _buildCompactHeader(),
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: [
-              _PendingList(controller: controller),
-              _RejectedList(controller: controller),
-            ],
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusScope.of(context).unfocus(),
+      child: Column(
+        children: [
+          _buildCompactHeader(),
+          _buildActiveFilterChips(),
+          Expanded(
+            child: _PendingList(controller: controller),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -82,6 +80,8 @@ class _InboxScreenState extends State<InboxScreen>
               height: 38,
               child: TextField(
                 controller: _searchController,
+                focusNode: _searchFocusNode,
+                onTapOutside: (_) => _searchFocusNode.unfocus(),
                 style: getAppleStyle(fontSize: 13, color: const Color(0xFF1E293B)),
                 decoration: InputDecoration(
                   hintText: 'Search...',
@@ -117,94 +117,136 @@ class _InboxScreenState extends State<InboxScreen>
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
 
-          // Compact Segmented Tabs
+          // Sort Button
           Obx(() {
-            final allVouchers = controller.filteredData;
-            final pending = allVouchers.where((v) => !_isRejected(v)).toList();
-            final rejected = allVouchers.where((v) => _isRejected(v)).toList();
-
-            return Container(
+            final isCustomSort =
+                controller.sortOption.value != InboxSortOption.newestFirst;
+            return SizedBox(
               height: 38,
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade200,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: TabBar(
-                controller: _tabController,
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                indicator: BoxDecoration(
-                  color: const Color(0xFFAC945C),
-                  borderRadius: BorderRadius.circular(8),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.08),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
-                    )
-                  ],
+              width: 38,
+              child: PopupMenuButton<InboxSortOption>(
+                tooltip: 'Sort',
+                padding: EdgeInsets.zero,
+                initialValue: controller.sortOption.value,
+                onSelected: controller.setSortOption,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                indicatorSize: TabBarIndicatorSize.tab,
-                labelColor: Colors.white,
-                unselectedLabelColor: Colors.grey.shade700,
-                labelPadding: const EdgeInsets.symmetric(horizontal: 10),
-                labelStyle: getAppleStyle(fontWeight: FontWeight.w600, fontSize: 12),
-                unselectedLabelStyle: getAppleStyle(fontWeight: FontWeight.w500, fontSize: 12),
-                dividerColor: Colors.transparent,
-                tabs: [
-                  Tab(
-                    height: 32,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Pending'),
-                        if (pending.isNotEmpty) ...[
-                          const SizedBox(width: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: Colors.red.shade600,
-                              borderRadius: BorderRadius.circular(8),
+                itemBuilder: (context) => InboxSortOption.values
+                    .map(
+                      (opt) => PopupMenuItem<InboxSortOption>(
+                        value: opt,
+                        child: Row(
+                          children: [
+                            Icon(
+                              controller.sortOption.value == opt
+                                  ? Icons.radio_button_checked
+                                  : Icons.radio_button_off,
+                              size: 16,
+                              color: controller.sortOption.value == opt
+                                  ? const Color(0xFFAC945C)
+                                  : Colors.grey,
                             ),
-                            child: Text(
-                              '${pending.length}',
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold),
+                            const SizedBox(width: 8),
+                            Text(
+                              opt.label,
+                              style: getAppleStyle(
+                                fontSize: 13,
+                                fontWeight: controller.sortOption.value == opt
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
                             ),
-                          ),
-                        ],
-                      ],
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: isCustomSort
+                        ? const Color(0xFFAC945C).withOpacity(0.15)
+                        : Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isCustomSort
+                          ? const Color(0xFFAC945C)
+                          : Colors.grey.shade200,
                     ),
                   ),
-                  Tab(
-                    height: 32,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Rejected'),
-                        if (rejected.isNotEmpty) ...[
-                          const SizedBox(width: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: Colors.orange.shade700,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '${rejected.length}',
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+                  child: Icon(
+                    Icons.swap_vert_rounded,
+                    size: 18,
+                    color: isCustomSort
+                        ? const Color(0xFFAC945C)
+                        : Colors.grey.shade700,
                   ),
-                ],
+                ),
               ),
+            );
+          }),
+          const SizedBox(width: 6),
+
+          // Filter Button with active-count badge
+          Obx(() {
+            final activeCount = controller.activeFilterCount;
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                SizedBox(
+                  height: 38,
+                  width: 38,
+                  child: Material(
+                    color: activeCount > 0
+                        ? const Color(0xFFAC945C).withOpacity(0.15)
+                        : Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: _openFilterSheet,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: activeCount > 0
+                                ? const Color(0xFFAC945C)
+                                : Colors.grey.shade200,
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.tune_rounded,
+                          size: 18,
+                          color: activeCount > 0
+                              ? const Color(0xFFAC945C)
+                              : Colors.grey.shade700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (activeCount > 0)
+                  Positioned(
+                    right: -4,
+                    top: -4,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFAC945C),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        '$activeCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             );
           }),
         ],
@@ -217,6 +259,146 @@ class _InboxScreenState extends State<InboxScreen>
       v.level1, v.level2_1, v.level2_2, v.level2_3,
       v.level3, v.level4, v.level5, v.level6, v.level7,
     ].any((l) => (l?.toLowerCase() ?? '').contains('rejected'));
+  }
+
+  Widget _buildActiveFilterChips() {
+    return Obx(() {
+      final hasSort =
+          controller.sortOption.value != InboxSortOption.newestFirst;
+      if (controller.activeFilterCount == 0 && !hasSort) {
+        return const SizedBox.shrink();
+      }
+      final chips = <Widget>[];
+      if (hasSort) {
+        chips.add(_filterChip(
+          label: 'Sort: ${controller.sortOption.value.label}',
+          onRemove: () =>
+              controller.setSortOption(InboxSortOption.newestFirst),
+        ));
+      }
+      if (controller.selectedDepartment.value.isNotEmpty) {
+        chips.add(_filterChip(
+          label: 'Dept: ${controller.selectedDepartment.value}',
+          onRemove: () => controller.setFilters(
+            department: '',
+            minAmt: controller.minAmount.value,
+            maxAmt: controller.maxAmount.value,
+            startDate: controller.fromDate.value,
+            endDate: controller.toDate.value,
+          ),
+        ));
+      }
+      if (controller.minAmount.value != null ||
+          controller.maxAmount.value != null) {
+        final minStr = controller.minAmount.value != null
+            ? '₹${controller.minAmount.value!.toStringAsFixed(0)}'
+            : '₹0';
+        final maxStr = controller.maxAmount.value != null
+            ? '₹${controller.maxAmount.value!.toStringAsFixed(0)}'
+            : '∞';
+        chips.add(_filterChip(
+          label: 'Amt: $minStr – $maxStr',
+          onRemove: () => controller.setFilters(
+            department: controller.selectedDepartment.value,
+            minAmt: null,
+            maxAmt: null,
+            startDate: controller.fromDate.value,
+            endDate: controller.toDate.value,
+          ),
+        ));
+      }
+      if (controller.fromDate.value != null || controller.toDate.value != null) {
+        final fmt = DateFormat('dd MMM');
+        final fromStr = controller.fromDate.value != null
+            ? fmt.format(controller.fromDate.value!)
+            : '...';
+        final toStr = controller.toDate.value != null
+            ? fmt.format(controller.toDate.value!)
+            : '...';
+        chips.add(_filterChip(
+          label: 'Date: $fromStr – $toStr',
+          onRemove: () => controller.setFilters(
+            department: controller.selectedDepartment.value,
+            minAmt: controller.minAmount.value,
+            maxAmt: controller.maxAmount.value,
+            startDate: null,
+            endDate: null,
+          ),
+        ));
+      }
+      chips.add(
+        GestureDetector(
+          onTap: controller.clearFilters,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Text(
+              'Clear all',
+              style: getAppleStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.red.shade600,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      return SizedBox(
+        height: 36,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          children: chips
+              .map((c) => Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Center(child: c),
+                  ))
+              .toList(),
+        ),
+      );
+    });
+  }
+
+  Widget _filterChip({required String label, required VoidCallback onRemove}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFAC945C).withOpacity(0.14),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFAC945C).withOpacity(0.4)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: getAppleStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: const Color(0xFF7A6340),
+            ),
+          ),
+          const SizedBox(width: 4),
+          GestureDetector(
+            onTap: onRemove,
+            child: const Icon(Icons.close, size: 13, color: Color(0xFF7A6340)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openFilterSheet() async {
+    _searchFocusNode.unfocus();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _InboxFilterSheet(controller: controller),
+    );
   }
 }
 
@@ -246,10 +428,18 @@ class _PendingList extends StatelessWidget {
         return _buildEmptyState(
           icon: Icons.check_circle_outline_rounded,
           color: const Color(0xFF059669),
-          title: 'All caught up!',
-          subtitle: 'No pending approvals for you right now.',
+          title: controller.activeFilterCount > 0
+              ? 'No matching vouchers'
+              : 'All caught up!',
+          subtitle: controller.activeFilterCount > 0
+              ? 'Try adjusting or clearing your filters.'
+              : 'No pending approvals for you right now.',
         );
       }
+
+      final visiblePending =
+          pending.take(controller.displayLimit.value).toList();
+      final hasMore = visiblePending.length < pending.length;
 
       return Stack(
         children: [
@@ -263,18 +453,17 @@ class _PendingList extends StatelessWidget {
                   child: ListView.builder(
                     controller: controller.scrollController,
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 110),
-                    itemCount:
-                        pending.length + (controller.isLoadingMore.value ? 1 : 0),
+                    itemCount: visiblePending.length + 1,
                     itemBuilder: (ctx, i) {
-                      if (i >= pending.length) {
-                        return const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(
-                              child: CircularProgressIndicator(
-                                  color: Color(0xFFAC945C))),
+                      if (i >= visiblePending.length) {
+                        return _PaginationFooter(
+                          shown: visiblePending.length,
+                          total: pending.length,
+                          hasMore: hasMore,
+                          onLoadMore: controller.loadNextPage,
                         );
                       }
-                      final voucher = pending[i];
+                      final voucher = visiblePending[i];
                       final globalIndex =
                           controller.filteredData.indexOf(voucher);
                       return _PendingVoucherCard(
@@ -290,7 +479,7 @@ class _PendingList extends StatelessWidget {
           ),
           Positioned(
             right: 18,
-            bottom: 66 + MediaQuery.of(context).padding.bottom,
+            bottom: 84 + MediaQuery.of(context).padding.bottom,
             child: _buildFloatingActionBar(context, pending),
           ),
         ],
@@ -300,8 +489,7 @@ class _PendingList extends StatelessWidget {
 
   Widget _buildCompactSelectAllBar(BuildContext context, List<Voucher> pending) {
     return Obx(() {
-      final selectedCount =
-          controller.selectedItems.values.where((v) => v).length;
+      final selectedCount = controller.selectedItems.length;
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
         child: Row(
@@ -361,8 +549,7 @@ class _PendingList extends StatelessWidget {
 
   Widget _buildFloatingActionBar(BuildContext context, List<Voucher> pending) {
     return Obx(() {
-      final selected =
-          controller.selectedItems.values.where((v) => v).length;
+      final selected = controller.selectedItems.length;
       if (selected == 0) return const SizedBox.shrink();
       return AnimatedScale(
         duration: const Duration(milliseconds: 220),
@@ -455,9 +642,10 @@ class _PendingList extends StatelessWidget {
     );
 
     if (confirmed == true) {
-      final selectedVouchers = controller.selectedItems.entries
-          .where((e) => e.value)
-          .map((e) => controller.filteredData[e.key])
+      final selectedVouchers = controller.filteredData
+          .where((v) =>
+              v.voucherId != null &&
+              controller.selectedItems.contains(v.voucherId))
           .toList();
 
       if (selectedVouchers.isEmpty) return;
@@ -498,15 +686,13 @@ class _PendingList extends StatelessWidget {
 
       Navigator.of(Get.context!).pop();
       if (successCount > 0) {
-        Get.snackbar(
-          isApprove ? 'Approved' : 'Rejected',
-          '$successCount voucher(s) ${isApprove ? 'approved' : 'rejected'} successfully.',
-          backgroundColor: isApprove ? const Color(0xFF059669) : Colors.red,
-          colorText: Colors.white,
-          snackPosition: SnackPosition.BOTTOM,
-          borderRadius: 12,
-          margin: const EdgeInsets.all(16),
-        );
+        final msg =
+            '$successCount voucher(s) ${isApprove ? 'approved' : 'rejected'} successfully.';
+        if (isApprove) {
+          AppToast.success(msg);
+        } else {
+          AppToast.error(msg);
+        }
       }
     }
   }
@@ -573,18 +759,24 @@ class _PendingVoucherCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      final isSelected = controller.selectedItems[index] ?? false;
+      final isSelected = controller.isVoucherSelected(voucher);
       final amount = controller.parseAmount(voucher.amount);
 
       return GestureDetector(
-        onLongPress: () => controller.toggleItemSelection(index),
-        onTap: () => Get.toNamed(
-          AppRoutes.voucherDetails,
-          arguments: {
-            'voucherId': voucher.voucherId ?? '',
-            'voucherAmount': amount,
-          },
-        ),
+        onLongPress: () {
+          FocusScope.of(context).unfocus();
+          controller.toggleItemSelection(voucher.voucherId ?? '');
+        },
+        onTap: () {
+          FocusScope.of(context).unfocus();
+          Get.toNamed(
+            AppRoutes.voucherDetails,
+            arguments: {
+              'voucherId': voucher.voucherId ?? '',
+              'voucherAmount': amount,
+            },
+          );
+        },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           margin: const EdgeInsets.only(bottom: 12),
@@ -614,7 +806,8 @@ class _PendingVoucherCard extends StatelessWidget {
               children: [
                 // Checkbox
                 GestureDetector(
-                  onTap: () => controller.toggleItemSelection(index),
+                  onTap: () =>
+                      controller.toggleItemSelection(voucher.voucherId ?? ''),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 150),
                     width: 24,
@@ -812,11 +1005,23 @@ class _RejectedList extends StatelessWidget {
         );
       }
 
+      final visibleRejected =
+          rejected.take(controller.displayLimit.value).toList();
+      final hasMore = visibleRejected.length < rejected.length;
+
       return ListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        itemCount: rejected.length,
+        itemCount: visibleRejected.length + 1,
         itemBuilder: (ctx, i) {
-          final v = rejected[i];
+          if (i >= visibleRejected.length) {
+            return _PaginationFooter(
+              shown: visibleRejected.length,
+              total: rejected.length,
+              hasMore: hasMore,
+              onLoadMore: controller.loadNextPage,
+            );
+          }
+          final v = visibleRejected[i];
           final reason = _getRejectionReason(v);
           final amount = controller.parseAmount(v.amount);
           return GestureDetector(
@@ -1000,6 +1205,390 @@ class _FloatingIconActionButton extends StatelessWidget {
               child: Icon(icon, color: Colors.white, size: 22),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PaginationFooter extends StatelessWidget {
+  final int shown;
+  final int total;
+  final bool hasMore;
+  final VoidCallback onLoadMore;
+
+  const _PaginationFooter({
+    required this.shown,
+    required this.total,
+    required this.hasMore,
+    required this.onLoadMore,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        children: [
+          Text(
+            'Showing $shown of $total',
+            style: getAppleStyle(
+              fontSize: 12,
+              color: Colors.grey.shade600,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          if (hasMore) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: onLoadMore,
+              icon: const Icon(Icons.expand_more_rounded, size: 18),
+              label: const Text('Load More'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFAC945C),
+                side: const BorderSide(color: Color(0xFFAC945C)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _InboxFilterSheet extends StatefulWidget {
+  final POApprovalController controller;
+
+  const _InboxFilterSheet({required this.controller});
+
+  @override
+  State<_InboxFilterSheet> createState() => _InboxFilterSheetState();
+}
+
+class _InboxFilterSheetState extends State<_InboxFilterSheet> {
+  late String _department;
+  late TextEditingController _minCtrl;
+  late TextEditingController _maxCtrl;
+  DateTime? _fromDate;
+  DateTime? _toDate;
+
+  @override
+  void initState() {
+    super.initState();
+    _department = widget.controller.selectedDepartment.value;
+    _minCtrl = TextEditingController(
+      text: widget.controller.minAmount.value?.toStringAsFixed(0) ?? '',
+    );
+    _maxCtrl = TextEditingController(
+      text: widget.controller.maxAmount.value?.toStringAsFixed(0) ?? '',
+    );
+    _fromDate = widget.controller.fromDate.value;
+    _toDate = widget.controller.toDate.value;
+  }
+
+  @override
+  void dispose() {
+    _minCtrl.dispose();
+    _maxCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDateRange() async {
+    final now = DateTime.now();
+    final initialRange = (_fromDate != null && _toDate != null)
+        ? DateTimeRange(start: _fromDate!, end: _toDate!)
+        : DateTimeRange(
+            start: now.subtract(const Duration(days: 30)),
+            end: now,
+          );
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 2),
+      initialDateRange: initialRange,
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.light(
+              primary: Color(0xFFAC945C),
+              onPrimary: Colors.white,
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null) {
+      setState(() {
+        _fromDate = picked.start;
+        _toDate = picked.end;
+      });
+    }
+  }
+
+  void _setAmountPreset(double? min, double? max) {
+    setState(() {
+      _minCtrl.text = min?.toStringAsFixed(0) ?? '';
+      _maxCtrl.text = max?.toStringAsFixed(0) ?? '';
+    });
+  }
+
+  void _setDatePreset(int daysBack) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    setState(() {
+      _fromDate = today.subtract(Duration(days: daysBack));
+      _toDate = today;
+    });
+  }
+
+  void _apply() {
+    final minVal = double.tryParse(_minCtrl.text.trim());
+    final maxVal = double.tryParse(_maxCtrl.text.trim());
+    widget.controller.setFilters(
+      department: _department,
+      minAmt: minVal,
+      maxAmt: maxVal,
+      startDate: _fromDate,
+      endDate: _toDate,
+    );
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final departments = widget.controller.availableDepartments;
+    final dateFmt = DateFormat('dd MMM yyyy');
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        18,
+        16,
+        18,
+        18 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  'Filter Vouchers',
+                  style: getAppleStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0F172A),
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _department = '';
+                      _minCtrl.clear();
+                      _maxCtrl.clear();
+                      _fromDate = null;
+                      _toDate = null;
+                    });
+                  },
+                  child: const Text('Reset'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Department
+            Text(
+              'Department',
+              style: getAppleStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF334155),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  label: const Text('All'),
+                  selected: _department.isEmpty,
+                  selectedColor: const Color(0xFFAC945C).withOpacity(0.22),
+                  onSelected: (_) => setState(() => _department = ''),
+                ),
+                ...departments.map(
+                  (d) => ChoiceChip(
+                    label: Text(d),
+                    selected: _department == d,
+                    selectedColor: const Color(0xFFAC945C).withOpacity(0.22),
+                    onSelected: (_) => setState(() {
+                      _department = _department == d ? '' : d;
+                    }),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Amount Range
+            Text(
+              'Amount Range (₹)',
+              style: getAppleStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF334155),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _minCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Min ₹',
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _maxCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Max ₹',
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                ActionChip(
+                  label: const Text('< ₹10K'),
+                  onPressed: () => _setAmountPreset(null, 10000),
+                ),
+                ActionChip(
+                  label: const Text('₹10K – ₹1L'),
+                  onPressed: () => _setAmountPreset(10000, 100000),
+                ),
+                ActionChip(
+                  label: const Text('₹1L – ₹10L'),
+                  onPressed: () => _setAmountPreset(100000, 1000000),
+                ),
+                ActionChip(
+                  label: const Text('> ₹10L'),
+                  onPressed: () => _setAmountPreset(1000000, null),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Date Range
+            Text(
+              'Date Range',
+              style: getAppleStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF334155),
+              ),
+            ),
+            const SizedBox(height: 8),
+            InkWell(
+              onTap: _pickDateRange,
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.grey.shade400),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.date_range_rounded,
+                        size: 18, color: Color(0xFFAC945C)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        (_fromDate != null || _toDate != null)
+                            ? '${_fromDate != null ? dateFmt.format(_fromDate!) : '...'}  →  ${_toDate != null ? dateFmt.format(_toDate!) : '...'}'
+                            : 'Select start & end date',
+                        style: getAppleStyle(
+                          fontSize: 13,
+                          color: (_fromDate != null || _toDate != null)
+                              ? const Color(0xFF0F172A)
+                              : Colors.grey.shade600,
+                        ),
+                      ),
+                    ),
+                    if (_fromDate != null || _toDate != null)
+                      GestureDetector(
+                        onTap: () => setState(() {
+                          _fromDate = null;
+                          _toDate = null;
+                        }),
+                        child: const Icon(Icons.close, size: 16),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                ActionChip(
+                  label: const Text('Today'),
+                  onPressed: () => _setDatePreset(0),
+                ),
+                ActionChip(
+                  label: const Text('Last 7 Days'),
+                  onPressed: () => _setDatePreset(7),
+                ),
+                ActionChip(
+                  label: const Text('Last 30 Days'),
+                  onPressed: () => _setDatePreset(30),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: ElevatedButton(
+                onPressed: _apply,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFAC945C),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text(
+                  'Apply Filters',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

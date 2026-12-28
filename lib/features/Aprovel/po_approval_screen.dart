@@ -5,6 +5,7 @@ import 'package:opg_pro/features/Aprovel/providers.dart';
 import 'package:shimmer/shimmer.dart'; // Add this import
 
 import '../../core/models/payment_model/Voucher.dart';
+import '../../core/utils/app_toast.dart';
 import '../../core/utils/date_utils.dart';
 import '../../routes/app_routes.dart';
 
@@ -154,20 +155,14 @@ class POApprovalScreen extends StatelessWidget {
     );
 
     if (action == true) {
-      final selectedVouchers = controller.selectedItems.entries
-          .where((entry) => entry.value)
-          .map((entry) => controller.filteredData[entry.key])
+      final selectedVouchers = controller.filteredData
+          .where((v) =>
+              v.voucherId != null &&
+              controller.selectedItems.contains(v.voucherId))
           .toList();
 
       if (selectedVouchers.isEmpty) {
-        Get.snackbar(
-          'Info',
-          'Please select at least one voucher',
-          snackPosition: SnackPosition.BOTTOM,
-          backgroundColor: Colors.blueGrey,
-          colorText: Colors.white,
-          icon: const Icon(Icons.info_outline, color: Colors.white),
-        );
+        AppToast.info('Please select at least one voucher');
         return;
       }
 
@@ -225,7 +220,7 @@ class POApprovalScreen extends StatelessWidget {
       ].any((level) => level?.toLowerCase().contains('rejected') ?? false);
 
       final amount = controller.parseAmount(voucher.amount);
-      final isSelected = controller.selectedItems[index] ?? false;
+      final isSelected = controller.isVoucherSelected(voucher);
       final shouldShowCheckbox = !isRejected;
 
       return Container(
@@ -261,7 +256,8 @@ class POApprovalScreen extends StatelessWidget {
                         Checkbox(
                           value: isSelected,
                           onChanged: (value) =>
-                              controller.toggleItemSelection(index),
+                              controller.toggleItemSelection(
+                                  voucher.voucherId ?? ''),
                           activeColor: Color(0xFF8E6500),
                           materialTapTargetSize:
                               MaterialTapTargetSize.shrinkWrap,
@@ -541,7 +537,7 @@ class POApprovalScreen extends StatelessWidget {
                 if (controller.filteredData.isEmpty) {
                   return const SizedBox.shrink();
                 }
-                final selectedCount = controller.selectedItems.values.where((v) => v).length;
+                final selectedCount = controller.selectedItems.length;
                 return Container(
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

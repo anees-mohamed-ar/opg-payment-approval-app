@@ -22,17 +22,12 @@ class LoginBloc extends Bloc<LoginEvent, LoginState> {
     print("Login attempt for username: ${event.username}");
 
     try {
-      final users = await apiService.fetchUsers();
-      print("Fetched users: $users");
-
-      final user = users.firstWhere(
-        (user) => user.userId.toLowerCase() == event.username.toLowerCase(),
-        orElse: () => throw Exception('User not found'),
+      final user = await apiService.loginWithCredentials(
+        event.username.trim(),
+        event.password.trim(),
       );
 
-      print("User found: ${user.name}");
-
-      if (user.password == event.password) {
+      if (user.userId.isNotEmpty) {
         // Save userId, name, and role in SharedPreferences
         SharedPreferences prefs = await SharedPreferences.getInstance();
         try {

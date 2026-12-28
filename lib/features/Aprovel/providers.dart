@@ -10,12 +10,24 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config/config_new.dart';
 import '../../core/models/payment_model/Voucher.dart';
+import '../../core/utils/app_toast.dart';
 import '../../core/utils/payment_aprovel_status.dart';
 import '../../routes/app_routes.dart';
 import 'po_approval_screen.dart';
 
+enum InboxSortOption {
+  newestFirst('Newest First'),
+  oldestFirst('Oldest First'),
+  amountHighToLow('Amount: High → Low'),
+  amountLowToHigh('Amount: Low → High'),
+  ledgerAZ('Ledger: A → Z');
+
+  final String label;
+  const InboxSortOption(this.label);
+}
+
 class POApprovalController extends GetxController {
-  final RxMap<int, bool> selectedItems = <int, bool>{}.obs;
+  final RxSet<String> selectedItems = <String>{}.obs;
   final TextEditingController searchController = TextEditingController();
   final RxList<Voucher> filteredData = <Voucher>[].obs;
   final ScrollController scrollController = ScrollController();
@@ -28,9 +40,20 @@ class POApprovalController extends GetxController {
   final RxString userDepartment = ''.obs;
   Timer? _searchDebounce;
   List<Voucher> vouchers = [];
+  List<Voucher> _allVouchers = [];
   static const int connectionTimeoutSeconds = 60;
+  static const int pageSize = 20;
   String get _backendUrl => Config_new.tallyApiUrl;
   final now = DateTime.now();
+
+  // Filter, sort & pagination state
+  final RxString selectedDepartment = ''.obs;
+  final RxnDouble minAmount = RxnDouble();
+  final RxnDouble maxAmount = RxnDouble();
+  final Rxn<DateTime> fromDate = Rxn<DateTime>();
+  final Rxn<DateTime> toDate = Rxn<DateTime>();
+  final Rx<InboxSortOption> sortOption = InboxSortOption.newestFirst.obs;
+  final RxInt displayLimit = pageSize.obs;
 
   @override
   void onInit() {
@@ -58,104 +81,190 @@ class POApprovalController extends GetxController {
   }
 
   void _scrollListener() {
-    if (scrollController.position.pixels ==
-        scrollController.position.maxScrollExtent) {
-      if (!isLoadingMore.value && hasMoreData.value) {
-        loadMoreData();
-      }
+    if (!scrollController.hasClients) return;
+    if (scrollController.position.pixels >=
+        scrollController.position.maxScrollExtent - 100) {
+      loadNextPage();
     }
+  }
+
+  List<String> get availableDepartments {
+    final depts = _allVouchers
+        .map((v) => v.department?.trim() ?? '')
+        .where((d) => d.isNotEmpty)
+        .toSet()
+        .toList();
+    depts.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return depts;
+  }
+
+  int get activeFilterCount {
+    int count = 0;
+    if (selectedDepartment.value.isNotEmpty) count++;
+    if (minAmount.value != null || maxAmount.value != null) count++;
+    if (fromDate.value != null || toDate.value != null) count++;
+    return count;
+  }
+
+  void setFilters({
+    String? department,
+    double? minAmt,
+    double? maxAmt,
+    DateTime? startDate,
+    DateTime? endDate,
+  }) {
+    selectedDepartment.value = department ?? '';
+    minAmount.value = minAmt;
+    maxAmount.value = maxAmt;
+    fromDate.value = startDate;
+    toDate.value = endDate;
+    applyFilters();
+  }
+
+  void setSortOption(InboxSortOption option) {
+    sortOption.value = option;
+    applyFilters();
+  }
+
+  void clearFilters() {
+    selectedDepartment.value = '';
+    minAmount.value = null;
+    maxAmount.value = null;
+    fromDate.value = null;
+    toDate.value = null;
+    sortOption.value = InboxSortOption.newestFirst;
+    applyFilters();
+  }
+
+  void loadNextPage() {
+    if (displayLimit.value < filteredData.length) {
+      displayLimit.value += pageSize;
+    }
+  }
+
+  DateTime? _parseVoucherDate(String? rawDate) {
+    if (rawDate == null || rawDate.trim().isEmpty) return null;
+    final s = rawDate.trim();
+    final iso = DateTime.tryParse(s);
+    if (iso != null) return DateTime(iso.year, iso.month, iso.day);
+    for (final fmt in ['dd-MM-yyyy', 'dd/MM/yyyy', 'dd-MMM-yy', 'dd MMM yy', 'dd-MMM-yyyy']) {
+      try {
+        final d = DateFormat(fmt).parseStrict(s);
+        return DateTime(d.year, d.month, d.day);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  void applyFilters() {
+    final searchTerm = searchController.text.trim().toLowerCase();
+    final dept = selectedDepartment.value.trim().toLowerCase();
+    final minAmt = minAmount.value;
+    final maxAmt = maxAmount.value;
+    final start = fromDate.value != null
+        ? DateTime(fromDate.value!.year, fromDate.value!.month, fromDate.value!.day)
+        : null;
+    final end = toDate.value != null
+        ? DateTime(toDate.value!.year, toDate.value!.month, toDate.value!.day)
+        : null;
+
+    final results = _allVouchers.where((v) {
+      if (searchTerm.isNotEmpty) {
+        final matchesSearch =
+            (v.voucherNumber?.toLowerCase().contains(searchTerm) ?? false) ||
+                (v.ledgerName?.toLowerCase().contains(searchTerm) ?? false) ||
+                (v.department?.toLowerCase().contains(searchTerm) ?? false) ||
+                (v.amount?.toString().contains(searchTerm) ?? false) ||
+                (v.date?.toLowerCase().contains(searchTerm) ?? false);
+        if (!matchesSearch) return false;
+      }
+
+      if (dept.isNotEmpty) {
+        if ((v.department?.trim().toLowerCase() ?? '') != dept) return false;
+      }
+
+      if (minAmt != null || maxAmt != null) {
+        final amt = parseAmount(v.amount);
+        if (minAmt != null && amt < minAmt) return false;
+        if (maxAmt != null && amt > maxAmt) return false;
+      }
+
+      if (start != null || end != null) {
+        final vDate = _parseVoucherDate(v.date);
+        if (vDate == null) return false;
+        if (start != null && vDate.isBefore(start)) return false;
+        if (end != null && vDate.isAfter(end)) return false;
+      }
+
+      return true;
+    }).toList();
+
+    switch (sortOption.value) {
+      case InboxSortOption.newestFirst:
+        break; // Already ordered newest-first from backend
+      case InboxSortOption.oldestFirst:
+        results.sort((a, b) {
+          final da = _parseVoucherDate(a.date);
+          final db = _parseVoucherDate(b.date);
+          if (da == null && db == null) return 0;
+          if (da == null) return 1;
+          if (db == null) return -1;
+          return da.compareTo(db);
+        });
+        break;
+      case InboxSortOption.amountHighToLow:
+        results.sort(
+            (a, b) => parseAmount(b.amount).compareTo(parseAmount(a.amount)));
+        break;
+      case InboxSortOption.amountLowToHigh:
+        results.sort(
+            (a, b) => parseAmount(a.amount).compareTo(parseAmount(b.amount)));
+        break;
+      case InboxSortOption.ledgerAZ:
+        results.sort((a, b) => (a.ledgerName ?? '')
+            .toLowerCase()
+            .compareTo((b.ledgerName ?? '').toLowerCase()));
+        break;
+    }
+
+    selectedItems.clear();
+    displayLimit.value = pageSize;
+    hasMoreData.value = results.length > pageSize;
+    filteredData.assignAll(results);
   }
 
   Future<void> fetchInitialData() async {
     try {
       isInitialLoad.value = true;
       currentPage.value = 1;
-      hasMoreData.value = true;
       final data = await fetchVoucherData(1);
-      filteredData.assignAll(data);
+      _allVouchers = data;
+      vouchers = data;
+      applyFilters();
       isInitialLoad.value = false;
     } catch (e) {
-      Get.snackbar('Error', 'Failed to load initial data',
-          backgroundColor: Colors.red);
+      isInitialLoad.value = false;
+      AppToast.error('Failed to load initial data');
     }
   }
 
   Future<void> loadMoreData() async {
-    if (isLoadingMore.value || !hasMoreData.value) return;
-
-    isLoadingMore.value = true;
-
-    try {
-      final newPage = currentPage.value + 1;
-      final newData = await fetchVoucherData(newPage);
-
-      if (newData.isEmpty) {
-        hasMoreData.value = false;
-      } else {
-        filteredData.addAll(newData);
-        currentPage.value = newPage;
-      }
-    } catch (e) {
-      debugPrint('Error loading more data: $e');
-    } finally {
-      isLoadingMore.value = false;
-    }
+    loadNextPage();
   }
 
   void _onSearchChanged() {
     _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 500), () async {
-      if (searchController.text.isEmpty) {
-        await resetToInitialData();
-      } else {
-        await performSearch();
-      }
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      applyFilters();
     });
   }
 
   Future<void> resetToInitialData() async {
-    isLoadingMore.value = true;
-    currentPage.value = 1;
-    hasMoreData.value = true;
-
-    try {
-      final newData = await fetchVoucherData(1);
-      filteredData.assignAll(newData);
-      isInitialLoad.value = false;
-    } catch (e) {
-      debugPrint('Error resetting data: $e');
-    } finally {
-      isLoadingMore.value = false;
-    }
+    applyFilters();
   }
 
   Future<void> performSearch() async {
-    final searchTerm = searchController.text.toLowerCase();
-    if (searchTerm.isEmpty) {
-      await resetToInitialData();
-      return;
-    }
-
-    isLoadingMore.value = true;
-
-    try {
-      final firstPageData = await fetchVoucherData(1);
-      filteredData.assignAll(firstPageData.where((voucher) {
-        return voucher.voucherNumber?.toLowerCase().contains(searchTerm) ==
-                true ||
-            voucher.ledgerName?.toLowerCase().contains(searchTerm) == true ||
-            voucher.amount?.toString().contains(searchTerm) == true ||
-            voucher.date?.toLowerCase().contains(searchTerm) == true;
-      }).toList());
-
-      currentPage.value = 1;
-      hasMoreData.value = false;
-      isInitialLoad.value = false;
-    } catch (e) {
-      debugPrint('Error searching: $e');
-    } finally {
-      isLoadingMore.value = false;
-    }
+    applyFilters();
   }
 
   Future<void> refreshData() async {
@@ -163,12 +272,13 @@ class POApprovalController extends GetxController {
 
     isRefreshing.value = true;
     currentPage.value = 1;
-    hasMoreData.value = true;
 
     try {
       await loadUserRole();
       final newData = await fetchVoucherData(1);
-      filteredData.assignAll(newData);
+      _allVouchers = newData;
+      vouchers = newData;
+      applyFilters();
     } catch (e) {
       debugPrint('Error refreshing data: $e');
     } finally {
@@ -176,56 +286,65 @@ class POApprovalController extends GetxController {
     }
   }
 
+  bool isVoucherSelected(Voucher voucher) {
+    final id = voucher.voucherId;
+    return id != null && id.isNotEmpty && selectedItems.contains(id);
+  }
+
   bool get isAllSelected {
-    if (filteredData.isEmpty) return false;
-    return filteredData.asMap().entries.every((e) {
+    final selectable = filteredData.where((v) {
       final isRejected = [
-        e.value.level1,
-        e.value.level2,
-        e.value.level3,
-        e.value.level4,
-        e.value.level5,
-        e.value.level6,
-        e.value.level7,
+        v.level1,
+        v.level2,
+        v.level3,
+        v.level4,
+        v.level5,
+        v.level6,
+        v.level7,
       ].any((level) => level?.toLowerCase().contains('rejected') ?? false);
-      if (isRejected) return true; // Skip checking rejected items
-      return selectedItems[e.key] ?? false;
-    });
+      return !isRejected && (v.voucherId?.isNotEmpty ?? false);
+    }).toList();
+    if (selectable.isEmpty) return false;
+    return selectable.every((v) => selectedItems.contains(v.voucherId));
   }
 
   void toggleSelectAll() {
     final selectAll = !isAllSelected;
-    for (int i = 0; i < filteredData.length; i++) {
+    for (final v in filteredData) {
+      final id = v.voucherId;
+      if (id == null || id.isEmpty) continue;
       final isRejected = [
-        filteredData[i].level1,
-        filteredData[i].level2,
-        filteredData[i].level3,
-        filteredData[i].level4,
-        filteredData[i].level5,
-        filteredData[i].level6,
-        filteredData[i].level7,
+        v.level1,
+        v.level2,
+        v.level3,
+        v.level4,
+        v.level5,
+        v.level6,
+        v.level7,
       ].any((level) => level?.toLowerCase().contains('rejected') ?? false);
       if (!isRejected) {
-        selectedItems[i] = selectAll;
+        if (selectAll) {
+          selectedItems.add(id);
+        } else {
+          selectedItems.remove(id);
+        }
       }
     }
   }
 
-  void toggleItemSelection(int index) {
-    final currentValue = selectedItems[index] ?? false;
-    selectedItems[index] = !currentValue;
+  void toggleItemSelection(String voucherId) {
+    if (voucherId.isEmpty) return;
+    if (selectedItems.contains(voucherId)) {
+      selectedItems.remove(voucherId);
+    } else {
+      selectedItems.add(voucherId);
+    }
   }
 
   Future<void> approveVoucher(Voucher voucher, bool isApproved, {String? remarks}) async {
     // Validate voucher ID
     if (voucher.voucherId == null || voucher.voucherId!.isEmpty) {
-      Get.snackbar(
-        'Error',
-        'Invalid voucher ID',
-        backgroundColor: Colors.red,
-        colorText: Colors.white,
-        icon: Icon(Icons.error_outline, color: Colors.white),
-      );
+      AppToast.error('Invalid voucher ID');
       return;
     }
 
@@ -239,13 +358,7 @@ class POApprovalController extends GetxController {
       }
       tallyFormattedDate = _formatDateForTally(voucherDate);
     } catch (e) {
-      Get.snackbar(
-        'Error',
-        e.toString(),
-        backgroundColor: Colors.red,
-        colorText: Colors.white,
-        icon: Icon(Icons.error_outline, color: Colors.white),
-      );
+      AppToast.error(e.toString());
       return;
     }
 
@@ -253,13 +366,7 @@ class POApprovalController extends GetxController {
         'approveVoucher called with voucher: ${voucher.voucherId}, isApproved: $isApproved');
     if (userRole.isEmpty) {
       print('User role is empty, returning');
-      Get.snackbar(
-        'Error',
-        'User role not found',
-        backgroundColor: Colors.red,
-        colorText: Colors.white,
-        icon: Icon(Icons.error_outline, color: Colors.white),
-      );
+      AppToast.error('User role not found');
       return;
     }
 
@@ -289,14 +396,8 @@ class POApprovalController extends GetxController {
           );
         } catch (tallyError) {
           debugPrint("Tally unreachable/offline error in approveVoucher: $tallyError");
-          Get.snackbar(
-            'Tally Offline / Unreachable',
+          AppToast.error(
             'Tally is not opened or active. Please ensure Tally ERP is open and try approving again.',
-            backgroundColor: Colors.red.shade700,
-            colorText: Colors.white,
-            icon: const Icon(Icons.cloud_off, color: Colors.white),
-            duration: const Duration(seconds: 5),
-            snackPosition: SnackPosition.BOTTOM,
           );
           return;
         }
@@ -461,23 +562,11 @@ class POApprovalController extends GetxController {
         }
 
         if (isApproved && isFinalApprover) {
-          Get.snackbar(
-            'Success!',
-            'Voucher approved and sent to Tally successfully',
-            backgroundColor: Colors.green,
-            colorText: Colors.white,
-            icon: const Icon(Icons.check_circle_outline, color: Colors.white),
-          );
+          AppToast.success('Voucher approved and sent to Tally successfully');
+        } else if (isApproved) {
+          AppToast.success('Voucher approved successfully');
         } else {
-          Get.snackbar(
-            'Success!',
-            isApproved
-                ? 'Voucher approved successfully'
-                : 'Voucher rejected successfully',
-            backgroundColor: Colors.green,
-            colorText: Colors.white,
-            icon: const Icon(Icons.check_circle_outline, color: Colors.white),
-          );
+          AppToast.error('Voucher rejected successfully');
         }
 
         Get.offAllNamed(AppRoutes.home);
@@ -486,23 +575,11 @@ class POApprovalController extends GetxController {
             responseData['error'] ??
             'Operation failed';
         print('Error response: $errorMessage');
-        Get.snackbar(
-          'Error',
-          errorMessage,
-          backgroundColor: Colors.red,
-          colorText: Colors.white,
-          icon: Icon(Icons.error_outline, color: Colors.white),
-        );
+        AppToast.error(errorMessage.toString());
       }
     } catch (e) {
       print('Exception caught: $e');
-      Get.snackbar(
-        'Network Error',
-        'Error: ${e.toString()}',
-        backgroundColor: Colors.red,
-        colorText: Colors.white,
-        icon: Icon(Icons.error_outline, color: Colors.white),
-      );
+      AppToast.error('Error: ${e.toString()}');
     }
   }
 
@@ -567,14 +644,8 @@ class POApprovalController extends GetxController {
           );
         } catch (tallyError) {
           debugPrint("Tally unreachable/offline error: $tallyError");
-          Get.snackbar(
-            'Tally Offline / Unreachable',
+          AppToast.error(
             'Tally is not opened or active. Please ensure Tally ERP is open and try approving again.',
-            backgroundColor: Colors.red.shade700,
-            colorText: Colors.white,
-            icon: const Icon(Icons.cloud_off, color: Colors.white),
-            duration: const Duration(seconds: 5),
-            snackPosition: SnackPosition.BOTTOM,
           );
           return ApprovalResult(
             voucherNumber: voucher.voucherNumber ?? 'Unknown',
@@ -604,11 +675,13 @@ class POApprovalController extends GetxController {
 
       final url =
           '${Config_new.baseUrl}/opg/vouchers/payment_approve/${voucher.voucherId}';
-      final response = await http.put(
-        Uri.parse(url),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode(requestBody),
-      );
+      final response = await http
+          .put(
+            Uri.parse(url),
+            headers: {'Content-Type': 'application/json'},
+            body: json.encode(requestBody),
+          )
+          .timeout(const Duration(seconds: 12));
       final responseData = json.decode(response.body);
       if (response.statusCode == 200 || response.statusCode == 201) {
         filteredData.removeWhere((v) => v.voucherId == voucher.voucherId);
@@ -837,25 +910,11 @@ class POApprovalController extends GetxController {
   }
 
   void _showErrorSnackbar(String message) {
-    Get.snackbar(
-      'Error',
-      message,
-      snackPosition: SnackPosition.BOTTOM,
-      backgroundColor: Colors.red[400],
-      colorText: Colors.white,
-      duration: const Duration(seconds: 5),
-    );
+    AppToast.error(message);
   }
 
   void _showSuccessSnackbar(String message) {
-    Get.snackbar(
-      'Success',
-      message,
-      snackPosition: SnackPosition.BOTTOM,
-      backgroundColor: Colors.green[400],
-      colorText: Colors.white,
-      duration: const Duration(seconds: 3),
-    );
+    AppToast.success(message);
   }
 
   String _formatDateForTally(String inputDate) {
@@ -1074,7 +1133,7 @@ class POApprovalController extends GetxController {
     }
     final approvalStatus = PaymentApprovalStatus();
     return rawVouchers.where((voucher) {
-      // 1. If rejected, only show to the user who rejected
+      // 1. Rejected vouchers are viewed in History, not Inbox
       final isRejected = [
         voucher.level1,
         voucher.level2_1,
@@ -1087,8 +1146,7 @@ class POApprovalController extends GetxController {
         voucher.level7,
       ].any((level) => (level?.toLowerCase() ?? '').contains('rejected'));
       if (isRejected) {
-        final rejectedBy = getRejectedBy(voucher).toLowerCase();
-        return rejectedBy.contains(normalizedUserRole);
+        return false;
       }
       // 2. If already approved by this user, hide
       final hasCurrentUserApproved = [
@@ -1237,36 +1295,24 @@ class POApprovalController extends GetxController {
   // Add this helper method to fetch the updated voucher by ID
   Future<Voucher?> fetchVoucherById(String voucherId,
       {String? expectedLevelKey, String? expectedApprovalText}) async {
-    for (int attempt = 0; attempt < 10; attempt++) {
+    final maxAttempts = expectedLevelKey != null ? 5 : 2;
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         final url =
             '${Config_new.baseUrl}/opg/vouchers/payment-approve/voucher/$voucherId';
-        final response = await http.get(Uri.parse(url));
-        print(
+        final response = await http
+            .get(Uri.parse(url))
+            .timeout(const Duration(seconds: 8));
+        debugPrint(
             '[DEBUG] Raw response for voucherId $voucherId: ${response.body}');
         if (response.statusCode == 200) {
           final data = json.decode(response.body);
           if (data is Map<String, dynamic> && data['data'] != null) {
             final voucher = Voucher.fromJson(data['data']);
-            // Debug print the approval levels for investigation
-            print('[Fetch Attempt ${attempt + 1}] Voucher approval levels:');
-            print('level1: 	${voucher.level1}');
-            print('level2_1: 	${voucher.level2_1}');
-            print('level2_2: 	${voucher.level2_2}');
-            print('level2_3: 	${voucher.level2_3}');
-            print('level3: 	${voucher.level3}');
-            print('level4: 	${voucher.level4}');
-            print('level5: 	${voucher.level5}');
-            print('level6: 	${voucher.level6}');
-            print('level7: 	${voucher.level7}');
             if (expectedLevelKey != null && expectedApprovalText != null) {
               final levelValue =
                   voucher.toJson()[expectedLevelKey]?.toString() ?? '';
-              print(
-                  '[Fetch Attempt ${attempt + 1}] Level $expectedLevelKey value: $levelValue');
               if (levelValue.contains(expectedApprovalText)) {
-                print(
-                    '[Fetch Attempt ${attempt + 1}] Approval reflected in backend.');
                 return voucher;
               }
             } else {
@@ -1274,12 +1320,23 @@ class POApprovalController extends GetxController {
             }
           }
         }
+      } on SocketException catch (e) {
+        debugPrint('[Fetch Attempt ${attempt + 1}] Network unreachable: $e');
+        if (expectedLevelKey == null) rethrow;
+      } on TimeoutException catch (e) {
+        debugPrint('[Fetch Attempt ${attempt + 1}] Timed out: $e');
+        if (expectedLevelKey == null) rethrow;
+      } on http.ClientException catch (e) {
+        debugPrint('[Fetch Attempt ${attempt + 1}] Client error: $e');
+        if (expectedLevelKey == null) rethrow;
       } catch (e) {
-        print('[Fetch Attempt ${attempt + 1}] Error: $e');
+        debugPrint('[Fetch Attempt ${attempt + 1}] Error: $e');
       }
-      await Future.delayed(Duration(milliseconds: 500));
+      if (attempt < maxAttempts - 1) {
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
     }
-    print('[Fetch] Approval not reflected after retries.');
+    debugPrint('[Fetch] Approval not reflected after retries.');
     return null;
   }
 }

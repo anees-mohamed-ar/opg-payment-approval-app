@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -10,6 +12,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/config/config_new.dart';
 import '../../core/models/payment_model/Voucher.dart';
+import '../../core/utils/app_toast.dart';
 import '../../core/utils/payment_aprovel_status.dart';
 import '../../core/theme/app_typography.dart';
 import '../Report/po_details_report_provider.dart';
@@ -156,83 +159,43 @@ class _VoucherDetailsPageState extends State<VoucherDetailsPage> {
   // ─── Action Handlers ─────────────────────────────────────────────────────────
 
   Future<void> _handleAction(bool isApprove) async {
-    final remarksCtrl = TextEditingController();
-    final confirmed = await showDialog<bool>(
+    final succeeded = await showModalBottomSheet<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Row(children: [
-          Icon(isApprove ? Icons.check_circle_outline : Icons.highlight_off,
-              color: isApprove ? const Color(0xFF059669) : Colors.red),
-          const SizedBox(width: 10),
-          Text(isApprove ? 'Approve Voucher' : 'Reject Voucher',
-              style: GoogleFonts.publicSans(
-                  fontWeight: FontWeight.bold, fontSize: 18)),
-        ]),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isApprove
-                  ? 'Are you sure you want to approve this voucher?'
-                  : 'Are you sure you want to reject this voucher?',
-              style: GoogleFonts.publicSans(fontSize: 14),
-            ),
-            if (!isApprove) ...[
-              const SizedBox(height: 14),
-              TextField(
-                controller: remarksCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: 'Rejection Reason (optional)',
-                  hintText: 'Enter reason for rejection...',
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10)),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide:
-                        const BorderSide(color: Colors.red, width: 1.5),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text('Cancel',
-                  style: GoogleFonts.publicSans(color: Colors.grey[700]))),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor:
-                  isApprove ? const Color(0xFF059669) : Colors.red,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-            ),
-            child: Text('Confirm',
-                style: GoogleFonts.publicSans(color: Colors.white)),
-          ),
-        ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.35),
+      builder: (_) => _LiquidGlassActionSheet(
+        isApprove: isApprove,
+        onSubmit: (remarks) => _submitAction(isApprove, remarks),
       ),
     );
 
-    if (confirmed != true) return;
+    if (succeeded == true && mounted) {
+      Get.back();
+      if (isApprove) {
+        AppToast.success('Voucher approved successfully.');
+      } else {
+        AppToast.error('Voucher rejected successfully.');
+      }
+    }
+  }
 
+  /// Executes the approval/rejection request. Returns `null` on success,
+  /// or an error message string if the request failed.
+  Future<String?> _submitAction(bool isApprove, String remarksText) async {
     setState(() {
-      if (isApprove)
+      if (isApprove) {
         isApproving = true;
-      else
+      } else {
         isRejecting = true;
+      }
     });
 
     try {
       final fetchId = widget.voucherId;
       final latestVoucher = await controller.fetchVoucherById(fetchId);
       if (latestVoucher == null) {
-        throw Exception('Failed to fetch latest voucher data.');
+        return 'Failed to fetch latest voucher data.';
       }
       final updatedVoucher = latestVoucher.copyWith(
         payDate: latestVoucher.payDate ??
@@ -244,50 +207,38 @@ class _VoucherDetailsPageState extends State<VoucherDetailsPage> {
       final result = await controller.approveVoucherWithResult(
         updatedVoucher,
         isApprove,
-        remarks: isApprove ? null : remarksCtrl.text,
+        remarks: isApprove ? null : remarksText,
       );
 
-      // Refresh other controllers to keep dashboard & history in sync
-      if (Get.isRegistered<HomeController>()) {
-        Get.find<HomeController>().fetchDashboardStats();
-      }
-      if (Get.isRegistered<PaymentVoucherController>()) {
-        Get.find<PaymentVoucherController>().refreshVouchers();
-      }
-
-      if (mounted) {
-        if (result.status == ApprovalStatus.approved ||
-            result.status == ApprovalStatus.pushedToTally ||
-            result.status == ApprovalStatus.rejected) {
-          Get.back();
-          Get.snackbar(
-            isApprove ? 'Approved!' : 'Rejected',
-            isApprove
-                ? 'Voucher approved successfully.'
-                : 'Voucher rejected successfully.',
-            backgroundColor:
-                isApprove ? const Color(0xFF059669) : Colors.red,
-            colorText: Colors.white,
-            snackPosition: SnackPosition.BOTTOM,
-            borderRadius: 12,
-            margin: const EdgeInsets.all(16),
-          );
+      if (result.status == ApprovalStatus.approved ||
+          result.status == ApprovalStatus.pushedToTally ||
+          result.status == ApprovalStatus.rejected) {
+        // Refresh other controllers to keep dashboard & history in sync
+        if (Get.isRegistered<HomeController>()) {
+          Get.find<HomeController>().fetchDashboardStats();
         }
+        if (Get.isRegistered<PaymentVoucherController>()) {
+          Get.find<PaymentVoucherController>().refreshVouchers();
+        }
+        return null;
       }
+
+      return 'Could not ${isApprove ? 'approve' : 'reject'} voucher. Please check server/Tally connection and swipe again.';
+    } on TimeoutException {
+      return 'Server timed out. Please check your network and try again.';
+    } on SocketException {
+      return 'Cannot reach server. Please ensure the backend is running.';
+    } on http.ClientException {
+      return 'Network error while connecting to server.';
     } catch (e) {
-      Get.snackbar(
-        'Error',
-        'Failed to ${isApprove ? 'approve' : 'reject'}: ${e.toString()}',
-        backgroundColor: Colors.red,
-        colorText: Colors.white,
-        snackPosition: SnackPosition.BOTTOM,
-      );
+      return 'Failed to ${isApprove ? 'approve' : 'reject'}: ${e.toString()}';
     } finally {
-      if (mounted)
+      if (mounted) {
         setState(() {
           isApproving = false;
           isRejecting = false;
         });
+      }
     }
   }
 
@@ -943,6 +894,432 @@ class _VoucherDetailsPageState extends State<VoucherDetailsPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _LiquidGlassActionSheet extends StatefulWidget {
+  final bool isApprove;
+  final Future<String?> Function(String remarks) onSubmit;
+
+  const _LiquidGlassActionSheet({
+    required this.isApprove,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_LiquidGlassActionSheet> createState() =>
+      _LiquidGlassActionSheetState();
+}
+
+class _LiquidGlassActionSheetState extends State<_LiquidGlassActionSheet> {
+  final TextEditingController _remarksCtrl = TextEditingController();
+  bool _isSubmitting = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _remarksCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<bool> _handleSwipeConfirm() async {
+    setState(() {
+      _isSubmitting = true;
+      _errorText = null;
+    });
+
+    final error = await widget.onSubmit(_remarksCtrl.text.trim());
+    if (!mounted) return false;
+
+    if (error == null) {
+      Navigator.of(context).pop(true);
+      return true;
+    } else {
+      setState(() {
+        _isSubmitting = false;
+        _errorText = error;
+      });
+      return false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent =
+        widget.isApprove ? const Color(0xFF059669) : const Color(0xFFEF4444);
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+          child: Container(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              20 + MediaQuery.of(context).padding.bottom,
+            ),
+            decoration: BoxDecoration(
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(28)),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.white.withValues(alpha: 0.84),
+                  Colors.white.withValues(alpha: 0.68),
+                ],
+              ),
+              border: Border(
+                top: BorderSide(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  width: 1.4,
+                ),
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4.5,
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        widget.isApprove
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.highlight_off_rounded,
+                        color: accent,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.isApprove
+                                ? 'Approve Voucher'
+                                : 'Reject Voucher',
+                            style: getAppleStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0F172A),
+                            ),
+                          ),
+                          Text(
+                            widget.isApprove
+                                ? 'Add an optional note and swipe to confirm'
+                                : 'Enter a reason and swipe to reject',
+                            style: getAppleStyle(
+                              fontSize: 12,
+                              color: const Color(0xFF475569),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: _isSubmitting
+                          ? null
+                          : () => Navigator.of(context).pop(false),
+                      icon: const Icon(Icons.close_rounded,
+                          color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.9),
+                      width: 1.2,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: TextField(
+                    controller: _remarksCtrl,
+                    enabled: !_isSubmitting,
+                    maxLines: 3,
+                    minLines: 2,
+                    style: getAppleStyle(
+                      fontSize: 13.5,
+                      color: const Color(0xFF0F172A),
+                    ),
+                    decoration: InputDecoration(
+                      hintText: widget.isApprove
+                          ? 'Enter approval remarks (optional)...'
+                          : 'Enter rejection reason (optional)...',
+                      hintStyle: getAppleStyle(
+                        fontSize: 13,
+                        color: Colors.grey.shade500,
+                      ),
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.all(14),
+                    ),
+                  ),
+                ),
+                if (_errorText != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.error_outline_rounded,
+                            color: Color(0xFFDC2626), size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _errorText!,
+                            style: getAppleStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: const Color(0xFFB91C1C),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                _LiquidGlassSwipeButton(
+                  label: widget.isApprove
+                      ? 'Swipe to Approve'
+                      : 'Swipe to Reject',
+                  accentColor: accent,
+                  icon: widget.isApprove
+                      ? Icons.check_rounded
+                      : Icons.close_rounded,
+                  onConfirmed: _handleSwipeConfirm,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiquidGlassSwipeButton extends StatefulWidget {
+  final String label;
+  final Color accentColor;
+  final IconData icon;
+  final Future<bool> Function() onConfirmed;
+
+  const _LiquidGlassSwipeButton({
+    required this.label,
+    required this.accentColor,
+    required this.icon,
+    required this.onConfirmed,
+  });
+
+  @override
+  State<_LiquidGlassSwipeButton> createState() =>
+      _LiquidGlassSwipeButtonState();
+}
+
+class _LiquidGlassSwipeButtonState extends State<_LiquidGlassSwipeButton> {
+  double _dragExtent = 0.0;
+  bool _isLoading = false;
+
+  @override
+  Widget build(BuildContext context) {
+    const double trackHeight = 62.0;
+    const double thumbSize = 48.0;
+    const double borderWidth = 1.3;
+    const double padding = (trackHeight - thumbSize) / 2 - borderWidth;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxDrag =
+            (constraints.maxWidth - thumbSize - (padding + borderWidth) * 2)
+                .clamp(1.0, 9999.0);
+        final progress = (_dragExtent / maxDrag).clamp(0.0, 1.0);
+
+        return Container(
+          height: trackHeight,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(32),
+            boxShadow: [
+              BoxShadow(
+                color: widget.accentColor.withValues(alpha: 0.18),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(32),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: Container(
+                padding: const EdgeInsets.all(padding),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(32),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      widget.accentColor
+                          .withValues(alpha: 0.16 + 0.20 * progress),
+                      widget.accentColor
+                          .withValues(alpha: 0.08 + 0.16 * progress),
+                    ],
+                  ),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    width: borderWidth,
+                  ),
+                ),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    Center(
+                      child: Opacity(
+                        opacity: (1.0 - progress * 1.4).clamp(0.0, 1.0),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              widget.label,
+                              style: getAppleStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: widget.accentColor,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              Icons.keyboard_double_arrow_right_rounded,
+                              size: 18,
+                              color: widget.accentColor,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    AnimatedPositioned(
+                      duration: _dragExtent == 0 || _isLoading
+                          ? const Duration(milliseconds: 220)
+                          : Duration.zero,
+                      curve: Curves.easeOutCubic,
+                      left: _dragExtent,
+                      child: GestureDetector(
+                        onHorizontalDragUpdate: (details) {
+                          if (_isLoading) return;
+                          setState(() {
+                            _dragExtent =
+                                (_dragExtent + details.delta.dx).clamp(0.0, maxDrag);
+                          });
+                        },
+                        onHorizontalDragEnd: (_) async {
+                          if (_isLoading) return;
+                          if (_dragExtent >= maxDrag * 0.82) {
+                            setState(() {
+                              _dragExtent = maxDrag;
+                              _isLoading = true;
+                            });
+                            HapticFeedback.mediumImpact();
+                            final ok = await widget.onConfirmed();
+                            if (!ok && mounted) {
+                              setState(() {
+                                _dragExtent = 0.0;
+                                _isLoading = false;
+                              });
+                            }
+                          } else {
+                            setState(() {
+                              _dragExtent = 0.0;
+                            });
+                          }
+                        },
+                        child: Container(
+                          width: thumbSize,
+                          height: thumbSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Colors.white.withValues(alpha: 0.95),
+                                Colors.white.withValues(alpha: 0.78),
+                              ],
+                            ),
+                            border: Border.all(
+                              color: Colors.white,
+                              width: 1.5,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.14),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: _isLoading
+                              ? Padding(
+                                  padding: const EdgeInsets.all(13),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: widget.accentColor,
+                                  ),
+                                )
+                              : Icon(
+                                  widget.icon,
+                                  color: widget.accentColor,
+                                  size: 24,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
